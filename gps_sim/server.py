@@ -12,6 +12,7 @@ from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
+from . import places, search as geo
 from .device import Device, DeviceError, FakeDevice
 from .route import Point, total_length_m, validate_point, walk
 
@@ -240,6 +241,29 @@ def create_app(device=None, tick_s: float = TICK_S) -> FastAPI:
     async def route_resume():
         ctl.resume()
         return ctl.status()
+
+    @app.get("/api/search")
+    async def search_place(q: str = ""):
+        if len(q) > 200:
+            raise HTTPException(status_code=422, detail="搜尋文字太長")
+        try:
+            return {"results": await geo.search(q)}
+        except Exception as e:  # noqa: BLE001 — 外部服務失敗要講清楚
+            raise HTTPException(status_code=502, detail=f"地點搜尋服務暫時無法使用：{type(e).__name__}") from e
+
+    @app.get("/api/places")
+    async def places_list():
+        try:
+            return await asyncio.to_thread(places.load)
+        except Exception as e:  # noqa: BLE001
+            raise HTTPException(status_code=502, detail=f"下載純點地圖失敗：{type(e).__name__}: {e}") from e
+
+    @app.post("/api/places/refresh")
+    async def places_refresh():
+        try:
+            return await asyncio.to_thread(places.refresh)
+        except Exception as e:  # noqa: BLE001
+            raise HTTPException(status_code=502, detail=f"下載純點地圖失敗（保留舊資料）：{type(e).__name__}: {e}") from e
 
     @app.post("/api/stop")
     async def stop():

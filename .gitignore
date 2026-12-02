@@ -8,3 +8,6 @@ wheels/
 
 # Virtual environments
 .venv
+
+# 下載來的地點快取（第三方地圖資料，不進版控）
+data/

@@ -5,6 +5,7 @@ description = "在 Mac 上用網頁地圖修改自己 iPhone 的定位與移動�
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
+    "defusedxml>=0.7.1",
     "fastapi>=0.165.0",
     "pymobiledevice3>=11.50.1",
     "uvicorn[standard]>=0.55.0",

@@ -35,6 +35,17 @@
   #points a { color: var(--accent); cursor: pointer; text-decoration: none; }
   progress { width: 100%; height: 8px; accent-color: var(--accent); }
   .speeds button { flex: 1; padding: 6px 4px; font-size: 12px; }
+  .list { margin: 8px 0; padding: 0; list-style: none; overflow-y: auto; border: 1px solid var(--line); border-radius: 8px; }
+  .list:empty { display: none; }
+  .list li { display: flex; gap: 8px; align-items: center; padding: 7px 9px; border-bottom: 1px solid var(--line); }
+  .list li:last-child { border-bottom: 0; }
+  .list .txt { flex: 1; min-width: 0; font-size: 13px; }
+  .list .txt small { display: block; color: var(--muted); font-size: 11px; overflow-wrap: anywhere; }
+  .list li.pick { cursor: pointer; } .list li.pick:hover { background: var(--bg); }
+  .list button { flex: none; padding: 5px 9px; font-size: 12px; white-space: nowrap; }
+  .tag { display: inline-block; padding: 0 5px; border-radius: 4px; background: #fdecea; color: #9b2c17; font-size: 10px; margin-left: 4px; }
+  select { font: inherit; padding: 7px 9px; border: 1px solid var(--line); border-radius: 8px; width: 100%; background: #fff; color: var(--ink); }
+  #results { max-height: 220px; } #placelist { max-height: 340px; }
   .hide { display: none !important; }
   @media (max-width: 720px) { body { flex-direction: column; } aside { width: 100%; max-height: 50%; border-right: 0; border-bottom: 1px solid var(--line); } }
 </style>
@@ -53,11 +64,13 @@
   <div class="tabs">
     <button id="tab-teleport" class="on">瞬移</button>
     <button id="tab-route">路線</button>
+    <button id="tab-places">純點</button>
   </div>
 
   <div id="pane-teleport">
-    <p class="muted">在地圖上點一下選位置，再按「瞬移到這裡」。也可以直接貼座標。</p>
-    <input id="coord" type="text" placeholder="25.0330, 121.5654">
+    <p class="muted">輸入地點名稱搜尋（例：法國迪士尼），或貼上座標，或直接在地圖上點一下。</p>
+    <div class="row" style="flex-wrap:nowrap"><input id="coord" type="text" placeholder="地點名稱 或 25.0330, 121.5654"><button id="search" style="flex:none">搜尋</button></div>
+    <ul id="results" class="list"></ul>
     <div class="row" style="margin-top:8px"><button id="go" class="primary" disabled>瞬移到這裡</button></div>
   </div>
 
@@ -84,6 +97,19 @@
     <p class="muted" id="progtext"></p>
   </div>
 
+  <div id="pane-places" class="hide">
+    <p class="muted">選分類後，按「拿盆栽」定位就會飛到那個點。</p>
+    <div class="row" style="flex-wrap:nowrap">
+      <select id="region" style="flex:0 0 38%"></select>
+      <select id="category"></select>
+    </div>
+    <label class="row" style="margin-top:8px"><input id="pureonly" type="checkbox" checked> 只顯示純點</label>
+    <p class="muted" id="placeinfo"></p>
+    <ul id="placelist" class="list"></ul>
+    <div class="row"><button id="refresh">重新下載地圖資料</button></div>
+    <p class="muted" id="placemeta"></p>
+  </div>
+
   <h2>目前模擬位置</h2>
   <div id="pos" class="muted">真實定位（未模擬）</div>
   <div class="row" style="margin-top:12px"><button id="stop" class="danger" disabled>停止並恢復真實定位</button></div>
@@ -99,7 +125,7 @@ const fmt = p => `${p[0].toFixed(6)}, ${p[1].toFixed(6)}`;
 const save = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} };
 const load = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } };
 
-const wrapLon = x => ((x + 180) % 360 + 360) % 360 - 180;  // 地圖繞地球一圈後經度會超過 ±180，要折回來
+const wrapLon = x => (x >= -180 && x <= 180) ? x : ((x + 180) % 360 + 360) % 360 - 180;  // 地圖繞地球一圈後經度會超過 ±180，要折回來
 const map = L.map('map', { worldCopyJump: true }).setView(load('view', [25.0330, 121.5654]), load('zoom', 15));
 L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '&copy; OpenStreetMap' }).addTo(map);
 map.on('moveend', () => { const c = map.getCenter(); save('view', [c.lat, c.lng]); save('zoom', map.getZoom()); });
@@ -109,6 +135,7 @@ const targetMarker = L.marker([0, 0], { opacity: .6 });
 const simMarker = L.circleMarker([0, 0], { radius: 9, color: '#fff', weight: 3, fillColor: '#2b7bd9', fillOpacity: 1 });
 const line = L.polyline([], { color: '#d9482b', weight: 4 }).addTo(map);
 const dots = L.layerGroup().addTo(map);
+const placeDots = L.layerGroup();
 
 let busy = false, serverError = false;
 async function api(path, body) {
@@ -170,6 +197,7 @@ function updateButtons() {
   $('pause').textContent = r && r.state === 'paused' ? '繼續' : '暫停';
   $('stop').disabled = busy || !on || (!status.position && !active);
   $('connect').classList.toggle('hide', on); $('connect').disabled = busy;
+  document.querySelectorAll('#placelist button').forEach(b => b.disabled = busy || !on);
 }
 
 function render(s) {
@@ -193,20 +221,92 @@ function render(s) {
 
 function setMode(m) {
   mode = m;
-  $('tab-teleport').classList.toggle('on', m === 'teleport'); $('tab-route').classList.toggle('on', m === 'route');
-  $('pane-teleport').classList.toggle('hide', m !== 'teleport'); $('pane-route').classList.toggle('hide', m !== 'route');
+  for (const k of ['teleport', 'route', 'places']) { $('tab-' + k).classList.toggle('on', m === k); $('pane-' + k).classList.toggle('hide', m !== k); }
+  if (m === 'places') { placeDots.addTo(map); loadPlaces(false); } else placeDots.remove();
+  save('mode', m);
+}
+
+// ── 地點搜尋 ──
+function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
+async function runSearch() {
+  const q = $('coord').value.trim(); if (!q) return;
+  showError(''); $('results').innerHTML = ''; $('search').disabled = true; $('search').textContent = '搜尋中…';
+  try {
+    const r = await fetch('/api/search?q=' + encodeURIComponent(q)); const j = await r.json();
+    if (!r.ok) return showError(typeof j.detail === 'string' ? j.detail : '搜尋失敗');
+    if (!j.results.length) return showError('找不到「' + q + '」，換個說法試試（例：加上城市或國家）');
+    const pick = x => { setTarget([x.lat, x.lon]); map.setView(target, Math.max(map.getZoom(), 15)); };
+    if (j.results.length === 1) pick(j.results[0]);
+    j.results.forEach(x => {
+      const li = el('li', 'pick'), t = el('div', 'txt', x.name); t.appendChild(el('small', '', x.address));
+      li.appendChild(t); li.onclick = () => { pick(x); [...$('results').children].forEach(c => c.style.background = ''); li.style.background = 'var(--bg)'; };
+      $('results').appendChild(li);
+    });
+  } catch { showError('後端沒有回應（程式是否已關閉？）'); }
+  finally { $('search').disabled = false; $('search').textContent = '搜尋'; }
+}
+
+// ── 純點清單 ──
+let placeData = null, placesLoading = false;
+async function loadPlaces(force) {
+  if (placesLoading || (placeData && !force)) return;
+  placesLoading = true; $('refresh').disabled = true; $('placeinfo').textContent = '下載地圖資料中…';
+  try {
+    const r = await fetch('/api/places' + (force ? '/refresh' : ''), { method: force ? 'POST' : 'GET' }); const j = await r.json();
+    if (!r.ok) { showError(typeof j.detail === 'string' ? j.detail : '下載失敗'); $('placeinfo').textContent = ''; return; }
+    placeData = j; fillPlaceFilters(); renderPlaces();
+  } catch { showError('後端沒有回應（程式是否已關閉？）'); }
+  finally { placesLoading = false; $('refresh').disabled = false; }
+}
+function fillPlaceFilters() {
+  const reg = load('region', ''), cat = load('category', '');
+  $('region').innerHTML = ''; $('region').appendChild(new Option('全部地區', ''));
+  placeData.regions.forEach(r => $('region').appendChild(new Option(`${r.name}（${r.count}）`, r.name)));
+  if ([...$('region').options].some(o => o.value === reg)) $('region').value = reg;
+  fillCategories(cat);
+  $('placemeta').textContent = `資料更新於 ${placeData.updated_at}｜共 ${placeData.places.length} 個點｜來源（皆為玩家整理、非官方）：` + (placeData.sources || []).map(x => `${x.name} ${x.count}`).join('、');
+}
+function inScope(p) { return (!$('region').value || p.region === $('region').value) && (!$('pureonly').checked || p.pure); }
+function fillCategories(keep) {
+  const counts = new Map();
+  placeData.places.filter(inScope).forEach(p => counts.set(p.category, (counts.get(p.category) || 0) + 1));
+  $('category').innerHTML = ''; $('category').appendChild(new Option('請選擇分類', ''));
+  [...counts.keys()].sort((a, b) => a.slice(a.indexOf(' ')).localeCompare(b.slice(b.indexOf(' ')), 'zh-Hant')).forEach(c => $('category').appendChild(new Option(`${c}（${counts.get(c)}）`, c)));
+  if (counts.has(keep)) $('category').value = keep;
+}
+function renderPlaces() {
+  const cat = $('category').value, list = $('placelist'); list.innerHTML = ''; placeDots.clearLayers();
+  if (!placeData) return;
+  if (!cat) { $('placeinfo').textContent = '先從上面選一個分類。'; return; }
+  const here = status.position;
+  const items = placeData.places.filter(p => p.category === cat && inScope(p)).map(p => ({ ...p, d: here ? dist(here, [p.lat, p.lon]) : null }));
+  if (here) items.sort((a, b) => a.d - b.d);
+  const MAX = 300, shown = items.slice(0, MAX);
+  $('placeinfo').textContent = `${items.length} 個點` + (here ? '，由近到遠（距離目前模擬位置）' : '') + (items.length > MAX ? `；只列出${here ? '最近的' : '前'} ${MAX} 筆，選地區可以縮小範圍` : '');
+  shown.forEach(p => {
+    const li = el('li'), t = el('div', 'txt', p.name);
+    if (!p.pure) t.appendChild(el('span', 'tag', '非純點'));
+    t.appendChild(el('small', '', [p.d != null ? human(p.d) : '', p.region, p.note, p.source].filter(Boolean).join('｜')));
+    const b = el('button', 'primary', '拿盆栽'); b.disabled = busy || !status.connected;
+    const go = async () => { showError(''); followed = false; map.setView([p.lat, p.lon], Math.max(map.getZoom(), 16)); if (await api('teleport', { lat: p.lat, lon: p.lon })) renderPlaces(); };
+    b.onclick = go; li.appendChild(t); li.appendChild(b); list.appendChild(li);
+    t.style.cursor = 'pointer'; t.onclick = () => map.setView([p.lat, p.lon], Math.max(map.getZoom(), 16));
+    L.circleMarker([p.lat, p.lon], { radius: 6, color: p.pure ? '#2f8f5b' : '#b08900', fillColor: '#fff', fillOpacity: 1, weight: 2 }).bindTooltip(p.name).addTo(placeDots);
+  });
 }
 function setTarget(p) { target = p; targetMarker.setLatLng(p).addTo(map); $('coord').value = fmt(p); updateButtons(); }
 
 map.on('click', e => {
   const p = [e.latlng.lat, wrapLon(e.latlng.lng)];
-  if (mode === 'teleport') setTarget(p); else { pts.push(p); drawPoints(); }
+  if (mode === 'teleport') setTarget(p); else if (mode === 'route') { pts.push(p); drawPoints(); }
 });
-$('coord').addEventListener('change', () => {
-  const m = $('coord').value.match(/(-?\d+(?:\.\d+)?)[\s,，]+(-?\d+(?:\.\d+)?)/);
-  if (!m || Math.abs(+m[1]) > 90 || Math.abs(+m[2]) > 540) return showError('座標格式：緯度, 經度（例：25.0330, 121.5654）；緯度要在 ±90 之內');
-  showError(''); setTarget([+m[1], wrapLon(+m[2])]); map.setView(target, Math.max(map.getZoom(), 15));
-});
+$('coord').addEventListener('keydown', e => { if (e.key === 'Enter') runSearch(); });
+$('search').onclick = runSearch;
+$('tab-places').onclick = () => setMode('places');
+$('region').onchange = () => { save('region', $('region').value); fillCategories($('category').value); renderPlaces(); };
+$('category').onchange = () => { save('category', $('category').value); renderPlaces(); };
+$('pureonly').onchange = () => { fillCategories($('category').value); renderPlaces(); };
+$('refresh').onclick = () => loadPlaces(true);
 $('tab-teleport').onclick = () => setMode('teleport');
 $('tab-route').onclick = () => setMode('route');
 $('connect').onclick = async () => { showError(''); $('connect').textContent = '連線中…（首次約需 10–20 秒）'; await api('connect'); $('connect').textContent = '連線 iPhone'; };
@@ -220,6 +320,7 @@ $('restart').onclick = () => startRoute(true);
 $('pause').onclick = () => api(status.route && status.route.state === 'paused' ? 'route/resume' : 'route/pause');
 $('stop').onclick = () => { showError(''); api('stop'); };
 
+if (['route', 'places'].includes(load('mode', ''))) setMode(load('mode', 'teleport'));
 pts = load('pts', []).map(p => [p[0], wrapLon(p[1])]); $('speed').value = load('speed', 5); drawPoints();
 async function poll() { try { render(await (await fetch('/api/status')).json()); } catch { $('devtext').textContent = '後端沒有回應（程式是否已關閉？）'; $('dot').classList.remove('on'); } }
 poll(); setInterval(poll, 1000);
