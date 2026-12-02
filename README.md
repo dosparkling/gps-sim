@@ -185,7 +185,7 @@ uv run python -m gps_sim.server
 
 ### 🗺 瞬移
 
-![瞬移：搜尋「法國迪士尼」後選定位置](docs/screenshot-teleport.png)
+![瞬移：搜尋「法國迪士尼」後選定位置](docs/screenshot-teleport.jpg)
 
 選一個位置，有三種方式：
 
@@ -204,7 +204,7 @@ uv run python -m gps_sim.server
 
 ### 🚶 路線
 
-![路線：在地圖上點出多點路線並設定速度](docs/screenshot-route.png)
+![路線：在地圖上點出多點路線並設定速度](docs/screenshot-route.jpg)
 
 1. 切到「路線」分頁。
 2. 在地圖上**依序**點出路線，至少 2 個點、最多 500 個點。點錯可以按「復原上一點」，或在清單裡按「刪除」；按「清空」會把整條路線清掉。
@@ -226,7 +226,7 @@ uv run python -m gps_sim.server
 
 ### 🌱 純點
 
-![純點：選分類後按「拿盆栽」](docs/screenshot-places.png)
+![純點：選分類後按「拿盆栽」](docs/screenshot-places.jpg)
 
 把三份玩家整理的純點資料合成一份清單，約 8,000 個點，涵蓋全台。
 
