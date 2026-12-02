@@ -1,0 +1,228 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>gps-sim</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<style>
+  :root { --bg:#fbf7f1; --panel:#fff; --ink:#3a2e26; --muted:#8a7b6f; --line:#e6ddd1; --accent:#d9482b; --ok:#2f8f5b; }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body { display: flex; font: 14px/1.5 -apple-system, "PingFang TC", sans-serif; color: var(--ink); background: var(--bg); }
+  aside { width: 320px; flex: none; padding: 16px; overflow-y: auto; background: var(--panel); border-right: 1px solid var(--line); }
+  #map { flex: 1; }
+  h1 { font-size: 18px; margin: 0 0 12px; }
+  h2 { font-size: 12px; letter-spacing: .08em; color: var(--muted); margin: 18px 0 8px; font-weight: 600; }
+  button { font: inherit; padding: 8px 12px; border: 1px solid var(--line); border-radius: 8px; background: #fff; color: var(--ink); cursor: pointer; }
+  button:hover:not(:disabled) { border-color: var(--ink); }
+  button:disabled { opacity: .4; cursor: not-allowed; }
+  button.primary { background: var(--ink); color: #fff; border-color: var(--ink); }
+  button.danger { background: var(--accent); color: #fff; border-color: var(--accent); width: 100%; }
+  .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .row > button { flex: 1; }
+  .tabs { display: flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+  .tabs button { flex: 1; border: 0; border-radius: 0; }
+  .tabs button.on { background: var(--ink); color: #fff; }
+  input[type=text], input[type=number] { font: inherit; padding: 7px 9px; border: 1px solid var(--line); border-radius: 8px; width: 100%; }
+  .dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: #c9bfb3; margin-right: 6px; }
+  .dot.on { background: var(--ok); }
+  .muted { color: var(--muted); font-size: 12px; }
+  #error { display: none; margin-top: 10px; padding: 9px 11px; border-radius: 8px; background: #fdecea; color: #9b2c17; font-size: 13px; }
+  #points { margin: 8px 0; padding: 0; list-style: none; max-height: 160px; overflow-y: auto; }
+  #points li { display: flex; justify-content: space-between; padding: 3px 0; font-variant-numeric: tabular-nums; font-size: 12px; }
+  #points a { color: var(--accent); cursor: pointer; text-decoration: none; }
+  progress { width: 100%; height: 8px; accent-color: var(--accent); }
+  .speeds button { flex: 1; padding: 6px 4px; font-size: 12px; }
+  .hide { display: none !important; }
+  @media (max-width: 720px) { body { flex-direction: column; } aside { width: 100%; max-height: 50%; border-right: 0; border-bottom: 1px solid var(--line); } }
+</style>
+</head>
+<body>
+<aside>
+  <h1>gps-sim</h1>
+
+  <div class="row">
+    <span><span id="dot" class="dot"></span><span id="devtext">未連線</span></span>
+  </div>
+  <div class="row" style="margin-top:8px"><button id="connect" class="primary">連線 iPhone</button></div>
+  <div id="error"></div>
+
+  <h2>模式</h2>
+  <div class="tabs">
+    <button id="tab-teleport" class="on">瞬移</button>
+    <button id="tab-route">路線</button>
+  </div>
+
+  <div id="pane-teleport">
+    <p class="muted">在地圖上點一下選位置，再按「瞬移到這裡」。也可以直接貼座標。</p>
+    <input id="coord" type="text" placeholder="25.0330, 121.5654">
+    <div class="row" style="margin-top:8px"><button id="go" class="primary" disabled>瞬移到這裡</button></div>
+  </div>
+
+  <div id="pane-route" class="hide">
+    <p class="muted">在地圖上依序點出路線（至少 2 點）。</p>
+    <ol id="points"></ol>
+    <div class="row">
+      <button id="undo">復原上一點</button>
+      <button id="clearpts">清空</button>
+    </div>
+    <h2>速度（公里／小時）</h2>
+    <input id="speed" type="number" min="0.5" max="200" step="0.5" value="5">
+    <div class="row speeds" style="margin-top:6px">
+      <button data-v="5">步行 5</button><button data-v="10">跑步 10</button><button data-v="18">單車 18</button><button data-v="40">開車 40</button>
+    </div>
+    <label class="row" style="margin-top:10px"><input id="loop" type="checkbox"> 走到終點後原路折返，一直循環</label>
+    <p class="muted" id="routeinfo"></p>
+    <div class="row">
+      <button id="start" class="primary" disabled>開始移動</button>
+      <button id="pause" disabled>暫停</button>
+    </div>
+    <div class="row hide" id="restartrow" style="margin-top:8px"><button id="restart">從起點重新開始</button></div>
+    <progress id="prog" value="0" max="1" class="hide"></progress>
+    <p class="muted" id="progtext"></p>
+  </div>
+
+  <h2>目前模擬位置</h2>
+  <div id="pos" class="muted">真實定位（未模擬）</div>
+  <div class="row" style="margin-top:12px"><button id="stop" class="danger" disabled>停止並恢復真實定位</button></div>
+
+  <p class="muted" style="margin-top:20px">提醒：瞬移到很遠的地方後立刻在遊戲裡互動，最容易被判定異常。本工具沒有任何防偵測功能。</p>
+</aside>
+<div id="map"></div>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+const fmt = p => `${p[0].toFixed(6)}, ${p[1].toFixed(6)}`;
+const save = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} };
+const load = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } };
+
+const wrapLon = x => ((x + 180) % 360 + 360) % 360 - 180;  // 地圖繞地球一圈後經度會超過 ±180，要折回來
+const map = L.map('map', { worldCopyJump: true }).setView(load('view', [25.0330, 121.5654]), load('zoom', 15));
+L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '&copy; OpenStreetMap' }).addTo(map);
+map.on('moveend', () => { const c = map.getCenter(); save('view', [c.lat, c.lng]); save('zoom', map.getZoom()); });
+
+let mode = 'teleport', target = null, pts = [], status = {}, followed = false;
+const targetMarker = L.marker([0, 0], { opacity: .6 });
+const simMarker = L.circleMarker([0, 0], { radius: 9, color: '#fff', weight: 3, fillColor: '#2b7bd9', fillOpacity: 1 });
+const line = L.polyline([], { color: '#d9482b', weight: 4 }).addTo(map);
+const dots = L.layerGroup().addTo(map);
+
+let busy = false, serverError = false;
+async function api(path, body) {
+  if (busy) return null;
+  busy = true; updateButtons();
+  try { return await call(path, body); }
+  catch { showError('後端沒有回應（程式是否已關閉？）'); return null; }
+  finally { busy = false; updateButtons(); }
+}
+async function call(path, body) {
+  const r = await fetch('/api/' + path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) { showError(typeof j.detail === 'string' ? j.detail : '座標或速度超出範圍（緯度 ±90、經度 ±180、速度 0–200），請重新選點'); return null; }
+  render(j); return j;
+}
+function showError(msg) { const e = $('error'); e.textContent = msg || ''; e.style.display = msg ? 'block' : 'none'; }
+
+function dist(a, b) { return map.distance(a, b); }
+function routeLen() { let s = 0; for (let i = 1; i < pts.length; i++) s += dist(pts[i - 1], pts[i]); return s; }
+function human(m) { return m >= 1000 ? (m / 1000).toFixed(2) + ' 公里' : Math.round(m) + ' 公尺'; }
+function dur(s) { s = Math.round(s); const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60); return (h ? h + ' 小時 ' : '') + (m ? m + ' 分 ' : '') + (s % 60) + ' 秒'; }
+
+function drawPoints() {
+  line.setLatLngs(pts); dots.clearLayers();
+  $('points').innerHTML = '';
+  pts.forEach((p, i) => {
+    L.circleMarker(p, { radius: 6, color: '#d9482b', fillColor: '#fff', fillOpacity: 1, weight: 2 }).bindTooltip(String(i + 1)).addTo(dots);
+    const li = document.createElement('li');
+    li.innerHTML = `<span>${i + 1}. ${fmt(p)}</span>`;
+    const a = document.createElement('a'); a.textContent = '刪除'; a.onclick = () => { pts.splice(i, 1); drawPoints(); };
+    li.appendChild(a); $('points').appendChild(li);
+  });
+  const v = parseFloat($('speed').value), len = routeLen();
+  $('routeinfo').textContent = pts.length >= 2 && v > 0 ? `總長 ${human(len)}，單程約 ${dur(len / (v / 3.6))}` : '';
+  save('pts', pts); updateButtons();
+}
+
+// 可接續＝上一條路線還沒走完（暫停、被瞬移打斷、連線中斷），而且地圖上的點沒有改過
+function samePoints(a, b) { return a.length === b.length && a.every((p, i) => Math.abs(p[0] - b[i][0]) < 1e-9 && Math.abs(p[1] - b[i][1]) < 1e-9); }
+function resumable() {
+  const r = status.route;
+  return !!r && ['paused', 'stopped', 'error'].includes(r.state) && (r.travelled_m > 0 || r.laps > 0) && samePoints(r.points, pts);
+}
+function startRoute(fromStart) {
+  const r = status.route, cont = !fromStart && resumable();
+  showError(''); followed = false;
+  api('route/start', { points: pts.map(p => ({ lat: p[0], lon: p[1] })), speed_kmh: parseFloat($('speed').value), loop: $('loop').checked,
+    start_m: cont ? r.travelled_m : 0, start_lap: cont ? r.laps : 0 });
+}
+function updateButtons() {
+  const on = !!status.connected, r = status.route, active = r && (r.state === 'running' || r.state === 'paused');
+  const cont = resumable();
+  $('start').textContent = cont ? '從目前位置繼續' : '開始移動';
+  $('restartrow').classList.toggle('hide', !cont);
+  $('restart').disabled = busy || !on || pts.length < 2;
+  $('go').disabled = busy || !on || !target;
+  $('start').disabled = busy || !on || pts.length < 2 || !(parseFloat($('speed').value) > 0);
+  $('pause').disabled = busy || !active;
+  $('pause').textContent = r && r.state === 'paused' ? '繼續' : '暫停';
+  $('stop').disabled = busy || !on || (!status.position && !active);
+  $('connect').classList.toggle('hide', on); $('connect').disabled = busy;
+}
+
+function render(s) {
+  status = s;
+  $('dot').classList.toggle('on', !!s.connected);
+  $('devtext').textContent = s.connected ? (s.device.name || 'iPhone') + (/\d/.test(s.device.ios || '') ? `（iOS ${s.device.ios}）` : '') : '未連線';
+  if (s.error) { showError(s.error); serverError = true; }
+  else if (serverError) { showError(''); serverError = false; }
+  if (s.position) {
+    simMarker.setLatLng(s.position).addTo(map);
+    $('pos').textContent = fmt(s.position);
+    if (!followed) { map.panTo(s.position); followed = true; }
+  } else { simMarker.remove(); $('pos').textContent = '真實定位（未模擬）'; followed = false; }
+  const r = s.route, names = { running: '移動中', paused: '已暫停', finished: '已抵達終點，定位停在終點', stopped: '已停止', error: '連線中斷' };
+  if (r) {
+    $('prog').classList.remove('hide'); $('prog').value = r.total_m ? r.travelled_m / r.total_m : 1;
+    $('progtext').textContent = `${names[r.state]}｜${human(r.travelled_m)} / ${human(r.total_m)}` + (r.loop ? `｜已折返 ${r.laps} 次` : '');
+  } else { $('prog').classList.add('hide'); $('progtext').textContent = ''; }
+  updateButtons();
+}
+
+function setMode(m) {
+  mode = m;
+  $('tab-teleport').classList.toggle('on', m === 'teleport'); $('tab-route').classList.toggle('on', m === 'route');
+  $('pane-teleport').classList.toggle('hide', m !== 'teleport'); $('pane-route').classList.toggle('hide', m !== 'route');
+}
+function setTarget(p) { target = p; targetMarker.setLatLng(p).addTo(map); $('coord').value = fmt(p); updateButtons(); }
+
+map.on('click', e => {
+  const p = [e.latlng.lat, wrapLon(e.latlng.lng)];
+  if (mode === 'teleport') setTarget(p); else { pts.push(p); drawPoints(); }
+});
+$('coord').addEventListener('change', () => {
+  const m = $('coord').value.match(/(-?\d+(?:\.\d+)?)[\s,，]+(-?\d+(?:\.\d+)?)/);
+  if (!m || Math.abs(+m[1]) > 90 || Math.abs(+m[2]) > 540) return showError('座標格式：緯度, 經度（例：25.0330, 121.5654）；緯度要在 ±90 之內');
+  showError(''); setTarget([+m[1], wrapLon(+m[2])]); map.setView(target, Math.max(map.getZoom(), 15));
+});
+$('tab-teleport').onclick = () => setMode('teleport');
+$('tab-route').onclick = () => setMode('route');
+$('connect').onclick = async () => { showError(''); $('connect').textContent = '連線中…（首次約需 10–20 秒）'; await api('connect'); $('connect').textContent = '連線 iPhone'; };
+$('go').onclick = () => { showError(''); followed = false; api('teleport', { lat: target[0], lon: target[1] }); };
+$('undo').onclick = () => { pts.pop(); drawPoints(); };
+$('clearpts').onclick = () => { pts = []; drawPoints(); };
+$('speed').oninput = () => { save('speed', $('speed').value); drawPoints(); };
+document.querySelectorAll('.speeds button').forEach(b => b.onclick = () => { $('speed').value = b.dataset.v; $('speed').oninput(); });
+$('start').onclick = () => startRoute(false);
+$('restart').onclick = () => startRoute(true);
+$('pause').onclick = () => api(status.route && status.route.state === 'paused' ? 'route/resume' : 'route/pause');
+$('stop').onclick = () => { showError(''); api('stop'); };
+
+pts = load('pts', []).map(p => [p[0], wrapLon(p[1])]); $('speed').value = load('speed', 5); drawPoints();
+async function poll() { try { render(await (await fetch('/api/status')).json()); } catch { $('devtext').textContent = '後端沒有回應（程式是否已關閉？）'; $('dot').classList.remove('on'); } }
+poll(); setInterval(poll, 1000);
+</script>
+</body>
+</html>

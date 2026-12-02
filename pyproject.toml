@@ -1,0 +1,23 @@
+[project]
+name = "gps-sim"
+version = "0.1.0"
+description = "在 Mac 上用網頁地圖修改自己 iPhone 的定位與移動路線"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "fastapi>=0.165.0",
+    "pymobiledevice3>=11.50.1",
+    "uvicorn[standard]>=0.55.0",
+]
+
+[dependency-groups]
+dev = [
+    "httpx>=0.27",
+    "pytest>=9.2.0",
+]
+
+[tool.uv]
+package = false
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
